@@ -1,0 +1,875 @@
+---
+title: "About the Data"
+execute:
+  echo: true
+  message: false
+  warning: false
+---
+
+The project will use one main dataset which contains country-level happiness scores and two supporting datasets that are economic condition measures. All three datasets will be downloaded from Our World in Data.
+
+## Data sources and variables
+
+| Dataset | Role | Main measurement |
+|------------------------|------------------------|------------------------|
+| World Happiness Report, via Our World in Data | Main dataset | Life satisfaction on the Cantril Ladder, 0–10 |
+| World Bank, via Our World in Data | Supporting dataset | GDP per capita in constant international dollars |
+| ILO estimates, via World Bank and Our World in Data | Supporting dataset | Unemployment as a percentage of the labor force |
+
+Happiness is the outcome of interest. GDP per capita and unemployment rates are economic condition measures that may be associated to happiness differences across countries.
+
+## Data acquisition
+
+- [Happiness CSV](https://ourworldindata.org/grapher/happiness-cantril-ladder.csv)
+- [GDP per capita CSV](https://ourworldindata.org/grapher/gdp-per-capita-worldbank.csv)
+- [Unemployment CSV](https://ourworldindata.org/grapher/unemployment-rate.csv)
+
+```{r}
+library(tidyverse)
+library(knitr)
+library(plotly)
+library(conflicted)
+
+# Main dataset: happiness
+happiness_raw <- read_csv(
+  "https://ourworldindata.org/grapher/happiness-cantril-ladder.csv",
+  show_col_types = FALSE
+)
+
+# Supporting dataset: GDP per capita
+gdp_raw <- read_csv(
+  "https://ourworldindata.org/grapher/gdp-per-capita-worldbank.csv",
+  show_col_types = FALSE
+)
+
+# Supporting dataset: unemployment
+unemployment_raw <- read_csv(
+  "https://ourworldindata.org/grapher/unemployment-rate.csv",
+  show_col_types = FALSE
+)
+
+data_access_date <- Sys.Date()
+format(data_access_date, "%B %d, %Y")
+```
+
+The data were accessed on November 28, 2026 using three CSV links.
+
+### Original dataset structure
+
+Before cleaning, the dimensions and available years will be summarized. These counts describe the original downloads, which may include regional aggregates.
+
+```{r}
+variable_summary <- tibble(
+  Dataset = c(
+    rep("Happiness", ncol(happiness_raw)),
+    rep("GDP per capita", ncol(gdp_raw)),
+    rep("Unemployment", ncol(unemployment_raw))
+  ),
+
+  Variable = c(
+    names(happiness_raw),
+    names(gdp_raw),
+    names(unemployment_raw)
+  ),
+
+  Type = c(
+    sapply(happiness_raw, typeof),
+    sapply(gdp_raw, typeof),
+    sapply(unemployment_raw, typeof)
+  )
+)
+
+kable(
+  variable_summary,
+  caption = "Original variable names and types"
+)
+
+#names(happiness_raw)
+#names(gdp_raw)
+#names(unemployment_raw)
+```
+
+## Cleaning and quality checks
+
+### Variable names and types
+
+The variables were renamed for easier use in R. Country names, country codes, and years retained their original names. The GDP dataset’s region classification was retained for regional comparisons.
+
+```{r}
+
+# Main dataset
+happiness <- happiness_raw |>
+  rename(
+    happiness_score = `Self-reported life satisfaction`
+  )
+
+# Supporting dataset: GDP
+gdp <- gdp_raw |>
+  rename(
+    gdp_per_capita = `GDP per capita`,
+    region = `World region according to OWID`
+  )
+
+# Supporting dataset: unemployment
+unemployment <- unemployment_raw |>
+  rename(
+    unemployment_rate = `Unemployment rate`
+  )
+
+# regional aggregates check
+happiness |>
+  distinct(Entity, Code) |>
+  dplyr::filter(is.na(Code) | str_starts(Code, "OWID")) 
+
+gdp |>
+  distinct(Entity, Code) |>
+ dplyr::filter(is.na(Code) | str_starts(Code, "OWID")) 
+
+unemployment |>
+  distinct(Entity, Code) |>
+  dplyr::filter(is.na(Code) | str_starts(Code, "OWID")) 
+```
+
+### Remove aggregates
+
+The regional, income-group, and global aggregates were excluded for data structure and cleaning to avoid overlapping data points and maintain country-level unit of analysis.
+
+```{r}
+aggregate_codes <- c(
+  "OWID_AFR", "OWID_ASI", "OWID_EUR",
+  "OWID_HIC", "OWID_LIC", "OWID_LMC",
+  "OWID_NAM", "OWID_OCE", "OWID_SAM",
+  "OWID_UMC", "OWID_WRL", "OWID_EU27"
+)
+
+happiness <- happiness |>
+  dplyr::filter(!Code %in% aggregate_codes)
+
+gdp <- gdp |>
+  dplyr::filter(!Code %in% aggregate_codes)
+
+unemployment <- unemployment |>
+  dplyr::filter(!Code %in% aggregate_codes)
+```
+
+### Restrict the study years and check identifiers
+
+The final analysis covers 2011-2025, with economic data retained from 2009 in order to calculate the three-year averages aligned with happiness scores.
+
+```{r}
+happiness_study <- happiness |>
+  dplyr::filter(
+    Year >= 2011,
+    Year <= 2025
+  )
+
+gdp_study <- gdp |>
+  dplyr::filter(
+    Year >= 2009,
+    Year <= 2025
+  )
+
+unemployment_study <- unemployment |>
+  dplyr::filter(
+    Year >= 2009,
+    Year <= 2025
+  )
+
+identifier_check <- tibble(
+  Dataset = c(
+    "Happiness",
+    "GDP per capita",
+    "Unemployment"
+  ),
+
+  Missing_country_codes = c(
+    sum(is.na(happiness_study$Code) |
+          happiness_study$Code == ""),
+    sum(is.na(gdp_study$Code) |
+          gdp_study$Code == ""),
+    sum(is.na(unemployment_study$Code) |
+          unemployment_study$Code == "")
+  ),
+
+  Missing_years = c(
+    sum(is.na(happiness_study$Year)),
+    sum(is.na(gdp_study$Year)),
+    sum(is.na(unemployment_study$Year))
+  )
+)
+
+kable(
+  identifier_check,
+  caption = "Missing country codes and years"
+)
+```
+
+### Check duplicate country-year observations
+
+```{r}
+happiness_duplicates <- happiness_study |>
+  count(Code, Year) |>
+  dplyr::filter(n > 1)
+
+gdp_duplicates <- gdp_study |>
+  count(Code, Year) |>
+  dplyr::filter(n > 1)
+
+unemployment_duplicates <- unemployment_study |>
+  count(Code, Year) |>
+  dplyr::filter(n > 1)
+
+duplicate_check <- tibble(
+  Dataset = c(
+    "Happiness",
+    "GDP per capita",
+    "Unemployment"
+  ),
+
+  Repeated_combinations = c(
+    nrow(happiness_duplicates),
+    nrow(gdp_duplicates),
+    nrow(unemployment_duplicates)
+  )
+)
+
+kable(
+  duplicate_check,
+  col.names = c(
+    "Dataset",
+    "Repeated country-year combinations"
+  ),
+  caption = "Duplicate checks before combining datasets"
+)
+```
+
+### Check missing, implausible, and zero values
+
+No missing values identified for measures.
+
+```{r}
+missing_check <- tibble(
+  Dataset = c(
+    "Happiness",
+    "GDP per capita",
+    "Unemployment"
+  ),
+
+  Total_observations = c(
+    nrow(happiness_study),
+    nrow(gdp_study),
+    nrow(unemployment_study)
+  ),
+
+  Missing_measurements = c(
+    sum(is.na(happiness_study$happiness_score)),
+    sum(is.na(gdp_study$gdp_per_capita)),
+    sum(is.na(unemployment_study$unemployment_rate))
+  )
+) |>
+  mutate(
+    Missing_percent =
+      Missing_measurements / Total_observations * 100
+  )
+
+kable(
+  missing_check,
+  digits = 1,
+  caption = "Missing measurements"
+)
+```
+
+No implausible values for measures.
+
+```{r}
+expectation_checks <- tibble(
+  Check = c(
+    "Happiness below 0",
+    "Happiness above 10",
+    "GDP per capita at or below 0",
+    "Unemployment below 0%",
+    "Unemployment above 100%",
+    "Infinite happiness values",
+    "Infinite GDP values",
+    "Infinite unemployment values"
+  ),
+
+  Number = c(
+    sum(
+      happiness_study$happiness_score < 0,
+      na.rm = TRUE
+    ),
+
+    sum(
+      happiness_study$happiness_score > 10,
+      na.rm = TRUE
+    ),
+
+    sum(
+      gdp_study$gdp_per_capita <= 0,
+      na.rm = TRUE
+    ),
+
+    sum(
+      unemployment_study$unemployment_rate < 0,
+      na.rm = TRUE
+    ),
+
+    sum(
+      unemployment_study$unemployment_rate > 100,
+      na.rm = TRUE
+    ),
+
+    sum(is.infinite(happiness_study$happiness_score)),
+    sum(is.infinite(gdp_study$gdp_per_capita)),
+    sum(is.infinite(unemployment_study$unemployment_rate))
+  )
+)
+
+kable(
+  expectation_checks,
+  caption = "Checks for implausible values"
+)
+```
+
+No zero-valued observations for measurements were identified for happiness scores, GDP per capita, or unemployment rates during the specified period of 2009-2025. Zeros are not classified as missing.
+
+```{r}
+zero_check <- tibble(
+  Variable = c(
+    "Happiness score",
+    "GDP per capita",
+    "Unemployment rate"
+  ),
+
+  Zero_values = c(
+    sum(
+      happiness_study$happiness_score == 0,
+      na.rm = TRUE
+    ),
+    sum(
+      gdp_study$gdp_per_capita == 0,
+      na.rm = TRUE
+    ),
+    sum(
+      unemployment_study$unemployment_rate == 0,
+      na.rm = TRUE
+    )
+  )
+)
+
+kable(
+  zero_check,
+  caption = "Zero Value measurements"
+)
+```
+
+### Inspecting extreme values
+
+No unusual extreme values noted.
+
+```{r}
+# Happiness: lowest values
+happiness_lowest <- happiness_study |>
+  slice_min(
+    happiness_score,
+    n = 5,
+    with_ties = FALSE,
+    na_rm = TRUE
+  )
+
+kable(
+  happiness_lowest,
+  digits = 2,
+  caption = "Five lowest happiness scores"
+)
+
+# Happiness: highest values
+happiness_highest <- happiness_study |>
+  slice_max(
+    happiness_score,
+    n = 5,
+    with_ties = FALSE,
+    na_rm = TRUE
+  )
+
+kable(
+  happiness_highest,
+  digits = 2,
+  caption = "Five highest happiness scores"
+)
+
+# GDP: lowest values
+gdp_lowest <- gdp_study |>
+  dplyr::select(Entity, Code, Year, gdp_per_capita) |>
+  slice_min(
+    gdp_per_capita,
+    n = 5,
+    with_ties = FALSE,
+    na_rm = TRUE
+  )
+
+kable(
+  gdp_lowest,
+  digits = 2,
+  caption = "Five lowest GDP per capita values"
+)
+
+# GDP: highest values
+gdp_highest <- gdp_study |>
+  dplyr::select(Entity, Code, Year, gdp_per_capita) |>
+  slice_max(
+    gdp_per_capita,
+    n = 5,
+    with_ties = FALSE,
+    na_rm = TRUE
+  )
+
+kable(
+  gdp_highest,
+  digits = 2,
+  caption = "Five highest GDP per capita values"
+)
+
+# Unemployment: lowest values
+unemployment_lowest <- unemployment_study |>
+  slice_min(
+    unemployment_rate,
+    n = 5,
+    with_ties = FALSE,
+    na_rm = TRUE
+  )
+
+kable(
+  unemployment_lowest,
+  digits = 2,
+  caption = "Five lowest unemployment rates"
+)
+
+# Unemployment: highest values
+unemployment_highest <- unemployment_study |>
+  slice_max(
+    unemployment_rate,
+    n = 5,
+    with_ties = FALSE,
+    na_rm = TRUE
+  )
+
+kable(
+  unemployment_highest,
+  digits = 2,
+  caption = "Five highest unemployment rates"
+)
+```
+
+Afghanistan had the lowest happiness score of 1.36 from the period of 2022-2024 whereas Denmark had the highest happiness score of 7.86 from 2009-2011.
+
+### Calculating three-year economic measure averages
+
+```{r}
+
+gdp_averages <- tibble()
+unemployment_averages <- tibble()
+
+for (end_year in 2011:2025) {
+
+  # Calculate GDP averages
+  gdp_period <- gdp_study |>
+    dplyr::filter(
+      Year >= end_year - 2,
+      Year <= end_year
+    ) |>
+    group_by(Code) |>
+    summarise(
+      Year = end_year,
+      region = first(region),
+
+      gdp_3yr = if (
+        sum(!is.na(gdp_per_capita)) == 3
+      ) {
+        mean(gdp_per_capita)
+      } else {
+        NA_real_
+      },
+
+      .groups = "drop"
+    )
+
+  gdp_averages <- bind_rows(
+    gdp_averages,
+    gdp_period
+  )
+
+  # Calculate unemployment averages
+  unemployment_period <- unemployment_study |>
+    dplyr::filter(
+      Year >= end_year - 2,
+      Year <= end_year
+    ) |>
+    group_by(Code) |>
+    summarise(
+      Year = end_year,
+
+      unemployment_3yr = if (
+        sum(!is.na(unemployment_rate)) == 3
+      ) {
+        mean(unemployment_rate)
+      } else {
+        NA_real_
+      },
+
+      .groups = "drop"
+    )
+
+  unemployment_averages <- bind_rows(
+    unemployment_averages,
+    unemployment_period
+  )
+}
+
+economic_average_check <- full_join(
+  gdp_averages,
+  unemployment_averages,
+  by = c("Code", "Year")
+) |>
+  mutate(
+    Period = paste(Year - 2, Year, sep = "–")
+  ) |>
+  arrange(Code, Year) |>
+  dplyr::select(
+    Code,
+    Year,
+    Period,
+    gdp_3yr,
+    unemployment_3yr
+  )
+
+# Display the first five observations
+economic_average_check |>
+  slice_head(n = 5) |>
+  kable(
+    digits = 2,
+    col.names = c(
+      "Country code",
+      "Endpoint year",
+      "Three-year period",
+      "Average GDP per capita",
+      "Average unemployment (%)"
+    ),
+    caption = "Check of three-year economic averages"
+  )
+```
+
+### Check of three-year economic measure averages without missing
+
+```{r}
+economic_average_check |>
+  dplyr::filter(
+    !is.na(gdp_3yr),
+    !is.na(unemployment_3yr)
+  ) |>
+  slice_head(n = 5) |>
+  kable(
+    digits = 2,
+    col.names = c(
+      "Country code",
+      "Endpoint year",
+      "Three-year period",
+      "Average GDP per capita",
+      "Average unemployment (%)"
+    ),
+    caption = "Checking periods with both economic averages available"
+  )
+```
+
+### Merging datasets
+
+Happiness scores already represent three-year survey averages. The proposed approach is to calculate matching trailing three-year averages of GDP per capita and unemployment before joining the datasets by country code and endpoint year. For example, a 2025 endpoint would use economic values from 2023–2025.
+
+```{r}
+analysis_combined <- happiness_study |>
+  left_join(
+    gdp_averages,
+    by = c("Code", "Year")
+  ) |>
+  left_join(
+    unemployment_averages,
+    by = c("Code", "Year")
+  ) |>
+  mutate(
+    Period = paste(Year - 2, Year, sep = "–")
+  )
+
+combined_duplicates <- analysis_combined |>
+  count(Code, Year) |>
+  dplyr::filter(n > 1)
+
+merge_check <- tibble(
+  Check = c(
+    "Rows before joining",
+    "Rows after joining",
+    "Repeated country-year combinations"
+  ),
+  Number = c(
+    nrow(happiness_study),
+    nrow(analysis_combined),
+    nrow(combined_duplicates)
+  )
+)
+
+kable(
+  merge_check,
+  caption = "Checks after merge"
+)
+```
+
+## Exploratory data analysis
+
+### Summary statistics and missingness
+
+```{r}
+eda_long <- analysis_combined |>
+  dplyr::select(
+    Entity, Code, Year, Period,
+    happiness_score,
+    gdp_3yr,
+    unemployment_3yr
+  ) |>
+  pivot_longer(
+    cols = c(
+      happiness_score,
+      gdp_3yr,
+      unemployment_3yr
+    ),
+    names_to = "Variable",
+    values_to = "Value"
+  )
+
+eda_summary <- eda_long |>
+  group_by(Variable) |>
+  summarise(
+    Available = sum(!is.na(Value)),
+    Missing = sum(is.na(Value)),
+    Mean = mean(Value, na.rm = TRUE),
+    SD = sd(Value, na.rm = TRUE),
+    Median = median(Value, na.rm = TRUE),
+    Minimum = min(Value, na.rm = TRUE),
+    Maximum = max(Value, na.rm = TRUE),
+    .groups = "drop"
+  ) |>
+  mutate(
+    Variable = case_when(
+      Variable == "happiness_score" ~ "Happiness score",
+      Variable == "gdp_3yr" ~ "Three-year GDP per capita",
+      Variable == "unemployment_3yr" ~
+        "Three-year unemployment rate (%)"
+    )
+  )
+
+kable(
+  eda_summary,
+  digits = 2,
+  caption = "Descriptive statistics using available country-year observations"
+)
+
+```
+
+### Country coverage by the 3-year period
+
+```{r}
+country_coverage <- analysis_combined |>
+  group_by(Year, Period) |>
+  summarise(
+    Happiness = n_distinct(
+      Code[!is.na(happiness_score)]
+    ),
+
+    GDP = n_distinct(
+      Code[!is.na(gdp_3yr)]
+    ),
+
+    Unemployment = n_distinct(
+      Code[!is.na(unemployment_3yr)]
+    ),
+
+    .groups = "drop"
+  )
+
+kable(
+  country_coverage,
+  caption = "Countries or territories with available measurements by 3-year period"
+)
+```
+
+```{r}
+library(plotly)
+
+coverage_long <- country_coverage |>
+  pivot_longer(
+    cols = c(Happiness, GDP, Unemployment),
+    names_to = "Measurement",
+    values_to = "Locations"
+  )
+
+coverage_plot <- ggplot(
+  coverage_long,
+  aes(
+    x = Year,
+    y = Locations,
+    color = Measurement
+  )
+) +
+  geom_line() +
+  geom_point() +
+  scale_x_continuous(
+    breaks = seq(2011, 2025, 2)
+  ) +
+  labs(
+    x = "Three-year period ending in",
+    y = "Countries or territories",
+    color = "Measurement"
+  ) +
+  theme_minimal()
+
+ggplotly(coverage_plot)
+```
+
+Coverage of happiness and economic measures varied over time. More than 150 countries were covered in each measure from 2011-2019. After 2019, coverage fell below 140 countries for all three measures before increasing in 2023. In 2025, each measure covered more than 140 but fewer than 150 countries or territories. When interpreting findings and trends, changes should be considered in a cautious manner as geographic regions and locations may differ in representation across periods of time.
+
+### Distributions of measurements on country-year observations
+
+```{r}
+#| fig-width: 9
+#| fig-height: 10
+#| out-width: "100%"
+
+distribution_data <- analysis_combined |>
+  dplyr::select(
+    happiness_score,
+    gdp_3yr,
+    unemployment_3yr
+  ) |>
+  pivot_longer(
+    cols = everything(),
+    names_to = "Variable",
+    values_to = "Value"
+  ) |>
+  drop_na(Value) |>
+  mutate(
+    Variable = case_when(
+      Variable == "happiness_score" ~ "Happiness score",
+      Variable == "gdp_3yr" ~ "GDP per capita",
+      Variable == "unemployment_3yr" ~ "Unemployment rate (%)"
+    )
+  )
+
+distribution_plot <- ggplot(
+  distribution_data,
+  aes(x = Value)
+) +
+  geom_histogram(
+    bins = 30,
+    fill = "steelblue",
+    color = "white"
+  ) +
+  facet_wrap(
+    ~ Variable,
+    scales = "free",
+    ncol = 1
+  ) +
+  scale_x_continuous(
+    labels = scales::label_comma(),
+    breaks = scales::breaks_pretty(n = 4)
+  ) +
+  scale_y_continuous(
+    breaks = scales::breaks_pretty(n = 4)
+  ) +
+  labs(
+    x = "Measurement value",
+    y = "Country-year observations"
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    strip.text = element_text(
+      size = 13,
+      face = "bold"
+    ),
+    axis.text = element_text(size = 10),
+    axis.title = element_text(size = 12),
+    panel.spacing = grid::unit(1.5, "lines")
+  )
+
+ggplotly(
+  distribution_plot,
+  height = 900
+) |>
+  plotly::layout(
+    margin = list(
+      l = 85,
+      r = 30,
+      b = 70,
+      t = 50
+    )
+  )
+```
+
+GDP per capita and unemployment rates were strongly right-skewed, with most observations concentrated at lower values and fewer observations at much higher values. The range of values for 3-year unemployment rate (%) is between 0.13 to 35.24, for happiness score is between 1.36 to 7.86, and for 3-year GDP per capita is between 988.29 to 142868.26.
+
+## Final analysis sample
+
+```{r}
+analysis_complete <- analysis_combined |>
+  drop_na(
+    happiness_score,
+    gdp_3yr,
+    unemployment_3yr
+  )
+
+sample_check <- tibble(
+  Check = c(
+    "Total combined observations",
+    "Missing happiness score",
+    "Missing GDP average",
+    "Missing unemployment average",
+    "Missing both GDP and unemployment averages",
+    "Observations excluded from complete-data analysis",
+    "Complete observations",
+    "Countries or territories with complete observations"
+  ),
+
+  Number = c(
+    nrow(analysis_combined),
+
+    sum(is.na(analysis_combined$happiness_score)),
+
+    sum(is.na(analysis_combined$gdp_3yr)),
+
+    sum(is.na(analysis_combined$unemployment_3yr)),
+
+    sum(
+      is.na(analysis_combined$gdp_3yr) &
+        is.na(analysis_combined$unemployment_3yr)
+    ),
+
+    nrow(analysis_combined) - nrow(analysis_complete),
+
+    nrow(analysis_complete),
+
+    n_distinct(analysis_complete$Code)
+  )
+)
+
+kable(
+  sample_check,
+  caption = "Missing measurements and final analysis sample"
+)
+```
+
+The combined dataset contained 2116 country-year observations, all with available happiness scores. Three-year GDP per capita averages were unavailable for 66 observations, and unemployment averages were unavailable for 50 observations. Analyses requiring all three measurements will use 2028 complete observations (95.8%) across 158 countries or territories. The full combined dataset was retained for descriptive analyses and final analysis on all 3 measurements will be on 2028 complete observations.
+
+```{r}
+dir.create("data", showWarnings = FALSE)
+
+saveRDS(analysis_complete, "data/analysis_complete.rds")
+saveRDS(analysis_combined, "data/analysis_combined.rds")
+```

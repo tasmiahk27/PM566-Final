@@ -1,0 +1,198 @@
+---
+title: "Analysis of World Happiness, Economic Performance, and Unemployment"
+author: "Tasmiah Khan"
+description: "PM 566 Final Project"
+format: html
+execute:
+  warning: false
+  message: false
+embed-resources: true
+---
+
+## Introduction
+
+Gross domestic product (GDP) describes a country's economic performance, but understanding well-being also requires considering how people evaluate condition of life. Examining happiness and economic conditions can help us explore whether greater economic progress and lower employment rates are associated with higher levels of life satisfaction.
+
+This final project will use country-level happiness scores reported from the World Happiness Report, accessed through Our World in Data website. Happiness is measured using the **Cantril Ladder** questionnaire, which asks individuals to evaluate their current lives on a scale of 0 (worst possible life) to 10 (best possible life). The available data spans 14 years from 2011-2025, with each reported score representing a 3-year survey average.
+
+Additionally, I will use two datasets also provided through Our World in Data: GDP per capita, adjusted for inflation and differences in purchasing power between countries, and on unemployment rates, expressed as a percentage of labor force without work but actively seeking available employment. These data sets will contribute to examining relationship between economic conditions and happiness across countries.
+
+The primary research question that I propose is: **Do countries with higher GDP per capita and lower unemployment rates have higher happiness scores?** Further analyses will explore how happiness will vary across countries and over time, and whether unemployment remains associated with happiness after accounting for GDP per capita. These analyses describe country-level patterns and associations, so findings should be interpreted cautiously and will not establish causal relationships.
+
+## Methods
+
+Country-level happiness scores from the World Happiness Report are merged with GDP per capita from the World Bank and unemployment estimates from the International Labour Organization, distributed through the World Bank. All three datasets are accessed through the Our World in Data website.
+
+Data preparation and cleaning included checking variable types, missing values, duplicate country-year observations, and extreme values outside expected ranges. Regional aggregates were excluded from the country-level analysis to avoid overlapping. The final study period of 2009-2025 158 countries and territories with 2028 complete observations (98.5% of all observations) were determined by data availability across all datasets.
+
+Since happiness scores dataset originally represents three-year survey averages, corresponding three-year averages of GDP per capita and unemployment were calculated. The datasets were merged using country codes and the final year of each three-year period. Merged dataset will also include labels of the three-year periods to keep track of the 3 year categories.
+
+Distributions, summary statistics, and visualizations explored happiness and economic conditions. Interactive Plotly graphics displayed country comparisons and trends over time. Findings will be interpreted as country-level associations.
+
+Detailed data acquisition, cleaning, and exploratory analysis are provided on the [About the Data](about.qmd) page.
+
+## Results
+
+Complete-data sample included 2028 country-year observations in 3-year periods across 158 countries or territories. Each observation contained a happiness score along with a corresponding three-year averages of GDP per capita and unemployment. Plots of economic comparisons used the complete observations of all 3 measurements. For the happiness trajectories, all available happiness scores were used regardless of missing or incomplete observations of economic measures.
+
+Detailed data checks and exploratory analysis are provided on the [About the Data](about.qmd) page.
+
+```{r}
+
+library(tidyverse)
+library(plotly)
+
+analysis_complete <- readRDS("data/analysis_complete.rds")
+analysis_combined <- readRDS("data/analysis_combined.rds")
+```
+
+#### GDP per capita and happiness
+
+Each point represents a three-year survey period for a specific country with color indicating endpoint year.
+
+```{r}
+library(ggplot2)
+gdp_plot <- ggplot(
+  analysis_complete,
+  aes(
+    gdp_3yr, happiness_score,
+    text = paste(Entity, Period),
+    color = Year
+  )
+) +
+  geom_point(alpha = 0.4) +
+  scale_color_viridis_c(name = "Period ending in") +
+  scale_x_continuous(labels = scales::label_comma()) +
+  labs(
+    x = "Average GDP per capita (international $)",
+    y = "Happiness score"
+  ) +
+  theme_minimal()
+
+ggplotly(gdp_plot, tooltip = c("text", "x", "y"))
+```
+
+Across the 2028 complete country-year of 3-year period observations, higher average GDP per capita was generally associated with higher average happiness scores, with a steeper pattern below 50,000 international dollars and a flatter pattern above this GDP level. Happiness also varied among observations at similar GDP per capita values. For example, the Burundi in 2010-2012 had an average GDP per capita of approximately 993 international dollars and a happiness score of 3.71, whereas Democratic Republic of Congo in the same 3-year period of 2010-2012 had corresponding values of approximately 1157 and 4.58. These examples are in the same period are are slighly similar in GDP values but have different happiness outcomes. Findings are strictly descriptive and do not establish that higher GDP causes greater happiness. Colors also representing different periods overlapped and trends seemed similar throughout the years.
+
+### GDP and happiness per country plot
+
+Click on each of the country names in the legend to show observations. Select multiple countries to compare. Hover over points to view 3-year periods and measurement values.
+
+```{r}
+plot_ly(
+  analysis_complete,
+  x = ~gdp_3yr,
+  y = ~happiness_score,
+  split = ~Entity,
+  text = ~Period,
+  type = "scatter",
+  mode = "markers",
+  visible = "legendonly",
+  height = 600
+) |>
+  plotly::layout(
+    xaxis = list(
+      title = "Average GDP per capita (international $)",
+      tickformat = ",.0f"
+    ),
+    yaxis = list(title = "Happiness score", range = c(0, 10)),
+    legend = list(title = list(text = "Select countries"))
+  )
+```
+
+#### Unemployment and happiness
+
+Each point represents a three-year survey period for a specific country at that time with color indicating a 3-year period.
+
+```{r}
+unemployment_plot <- ggplot(
+  analysis_complete,
+  aes(
+    unemployment_3yr, happiness_score,
+    text = paste(Entity, Period),
+    color = Year
+  )
+) +
+  geom_point(alpha = 0.4) +
+  scale_color_viridis_c(name = "Period ending in") +
+  labs(
+    x = "Average unemployment (%)",
+    y = "Happiness score"
+  ) +
+  theme_minimal()
+
+ggplotly(unemployment_plot, tooltip = c("text", "x", "y"))
+```
+
+Across the 2028 complete country-year of 3-year period observations, higher average unemployment was generally associated with lower average happiness scores, but this association was scattered. Happiness widely varied among observations at lower unemployment rates while observations with higher unemployment rates tended to have lower happiness scores. Colors representing different periods overlapped substantially, with no clear separation by time visible, suggesting that trends did vary across years and periods. Findings are strictly descriptive and do not establish that higher unemployment causes lower happiness.
+
+### Unemployment and happiness per country plot
+
+Click on each of the country names in the legend to show observations. Select multiple countries to compare. Hover over points to view 3-year periods and measurement values.
+
+```{r}
+plot_ly(
+  analysis_complete,
+  x = ~unemployment_3yr,
+  y = ~happiness_score,
+  split = ~Entity,
+  text = ~Period,
+  type = "scatter",
+  mode = "markers",
+  visible = "legendonly",
+  height = 600
+) |>
+  plotly::layout(
+    xaxis = list(title = "Average unemployment (%)"),
+    yaxis = list(title = "Happiness score", range = c(0, 10)),
+    legend = list(title = list(text = "Select countries"))
+  )
+```
+
+### Happiness across countries and over time
+
+Happiness trends can be explored by selecting countries or territories from the legend. Each point is a 3-year period and gaps indicate unavailable happiness observations. Since adjacent periods do overlap, short-term changes should be interpreted carefully.
+
+```{r}
+trends <- analysis_combined |>
+  dplyr::select(Entity, Code, Year, happiness_score) |>
+  group_by(Entity, Code) |>
+  complete(Year = 2011:2025) |>
+  ungroup() |>
+  arrange(Entity, Year)
+
+plot_ly(
+  trends,
+  x = ~Year,
+  y = ~happiness_score,
+  split = ~Entity,
+  type = "scatter",
+  mode = "lines+markers",
+  visible = "legendonly",
+  height = 600,
+  connectgaps = FALSE
+) |>
+  plotly::layout(
+    xaxis = list(title = "Three-year period ending in", dtick = 2),
+    yaxis = list(title = "Happiness score", range = c(0, 10)),
+    legend = list(title = list(text = "Select countries"))
+  )
+```
+
+## Conclusion
+
+Among the 2028 complete country-year observations of 3-year periods from 158 countries or territories, higher GDP per capita generally corresponded to higher happiness scores, while higher unemployment generally corresponded to lower happiness scores. The GDP–happiness pattern appeared flatter at higher GDP levels, and happiness varied substantially among observations with similar economic measures. These patterns suggest that economic conditions are associated with life satisfaction but do not fully range of circumstances assosciated to life satisfaction.
+
+Social and institutional conditions may help explain the differences between countries of lowest and highest average happiness scores, Afghanistan and Denmark, respectively. Afghanistan’s low scores could reflect hardships beyond economic measures, including difficulty meeting basic needs, barriers to healthcare, and restrictions on women’s freedoms as documented by United Nations. Denmark's highest average happiness scores may also reflect beyond economic prosperity. Research from the World Happiness Report identify social trust, reliable benefits, low corruption, and personal freedom as potential reasons for high life satisfaction in Nordic regions. This project does not measure additional factors and covariates of life satisfaction nor does it establish the contributions of these factors on the observed differences.
+
+Several limitations should guide the interpretation of these findings. Country coverage differed over time, some observations were excluded for missing economic measurements, and overlapping 3-year happiness periods mean adjacent observations are not independent. This analysis describes country-level findings do not establish causal relationships or reflect associations among individuals. Future research could examine factors that affect life satisfaction including social support, health, rights to freedom, inequality, and trust in institutions alongside these economic conditions.
+
+## Data sources
+
+- [World Happiness Report: self-reported life satisfaction, via Our World in Data](https://ourworldindata.org/grapher/happiness-cantril-ladder).
+- [World Bank: GDP per capita in constant international dollars, via Our World in Data](https://ourworldindata.org/grapher/gdp-per-capita-worldbank).
+- [ILO modeled unemployment estimates, via World Bank and Our World in Data](https://ourworldindata.org/grapher/unemployment-rate).
+
+## AI statement
+
+I used ChatGPT on this project to assist with organization of analysis decisions, identifying potential supplementary datasets, troubleshooting R code (especially with the interactive plots and loops), and understanding the output. This included assistance with data-quality checks, calculating three-year economic averages, and creating interactive Plotly visualizations. I ran the code, examined the outputs, and revised the suggestions as the project developed. All final decisions of this project were solely decisions of my own. I take responsibility for verifying the final code, sources, interpretations, and conclusions.
